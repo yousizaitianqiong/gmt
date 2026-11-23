@@ -7907,7 +7907,7 @@ uint64_t *gmtlib_split_line (struct GMT_CTRL *GMT, double **xx, double **yy, uin
 	uint64_t i, j, jc, k, n, n_seg, *split = NULL, *pos = NULL;
 	size_t n_alloc = 0;
  	int l_or_r;
- 	char *way = NULL;
+	signed char *way = NULL;
 	double *x = NULL, *y = NULL, *xin = NULL, *yin = NULL, xc[2], yc[2];
 
 	/* First quick scan to see how many jumps there are */
@@ -7919,10 +7919,10 @@ uint64_t *gmtlib_split_line (struct GMT_CTRL *GMT, double **xx, double **yy, uin
 			if (n_seg == n_alloc) {
 				pos = gmt_M_malloc (GMT, pos, n_seg, &n_alloc, uint64_t);
 				n_alloc = n_seg;
-				way = gmt_M_malloc (GMT, way, n_seg, &n_alloc, char);
+				way = gmt_M_malloc (GMT, way, n_seg, &n_alloc, signed char);
 			}
 			pos[n_seg] = i;		/* 2nd of the two points that generate the jump */
-			way[n_seg] = (char)l_or_r;	/* Which way we jump : +1 is right to left, -1 is left to right, +2 is top to bottom, -2 is bottom to top */
+			way[n_seg] = (signed char)l_or_r;	/* Which way we jump : +1 is right to left, -1 is left to right, +2 is top to bottom, -2 is bottom to top */
 			n_seg++;
 		}
 	}
