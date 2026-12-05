@@ -30,12 +30,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 1
+          lfs: true
 
       - name: Record the checked-out revision
         shell: bash
         run: |
           git log -1 --format='tested_commit=%H%ntree=%T'
           git status --porcelain=v1
+          git rev-parse HEAD:src/gmt_nc.c
+          git rev-parse HEAD:test/grdtrend/trend_xy_plot.ps
+          if head -c 40 test/grdtrend/trend_xy_plot.ps | grep -q '^version https://git-lfs'; then
+            echo "baseline is still a Git LFS pointer" >&2
+            exit 1
+          fi
+          ls -l test/grdtrend/trend_xy_plot.ps
+          sha256sum test/grdtrend/trend_xy_plot.ps
 
       - name: Setup micromamba
         uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39
