@@ -107,7 +107,8 @@ jobs:
         run: |
           cd build
           ctest -N -R 'trend_xy_plot' | tee ../ctest-list.txt
-          grep -q 'Test #[0-9]*: test/grdtrend/trend_xy_plot.sh' ../ctest-list.txt
+          grep -E 'Test +#[0-9]+: test/grdtrend/trend_xy_plot\.sh' ../ctest-list.txt
+          test "$(grep -c 'trend_xy_plot.sh' ../ctest-list.txt)" -ge 1
 
       - name: Run the regression test
         shell: bash -el {0}
