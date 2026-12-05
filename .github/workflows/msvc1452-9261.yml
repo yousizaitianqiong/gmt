@@ -43,7 +43,7 @@ jobs:
           environment-name: gmt
           create-args: >-
             python=3.12
-            netcdf-c
+            libnetcdf
             pcre2
             fftw
             gdal
