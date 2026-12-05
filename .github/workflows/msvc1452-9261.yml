@@ -59,6 +59,15 @@ jobs:
             ghostscript
             openblas
 
+      - name: Record the dependency prefix
+        shell: bash -el {0}
+        run: |
+          test -n "$CONDA_PREFIX"
+          echo "CONDA_PREFIX=$CONDA_PREFIX" >> "$GITHUB_ENV"
+          echo "Using $CONDA_PREFIX"
+          ls -l "$CONDA_PREFIX/Library/lib/" | grep -Ei 'netcdf|pcre2|fftw|openblas' | head -12
+          ls -1 "$CONDA_PREFIX/Library/bin/" | grep -Ei '^(gs|gswin|gsdll)' | head -12
+
       - name: Install GraphicsMagick (image comparison)
         shell: pwsh
         run: |
@@ -69,11 +78,13 @@ jobs:
         shell: pwsh
         run: |
           $bin = Join-Path $env:CONDA_PREFIX 'Library\bin'
-          $dll = Join-Path $bin 'gsdll64.dll'
-          if (-not (Test-Path $dll)) { throw "gsdll64.dll not found in $bin" }
+          $dll = Get-ChildItem -Path $bin -Filter '*gsdll*.dll' | Select-Object -First 1
+          if (-not $dll) {
+            throw ("no gsdll in " + $bin + ": " + ((Get-ChildItem -Path $bin -Filter '*gs*' | ForEach-Object Name) -join ','))
+          }
           $key = 'HKLM:\Software\GPL Ghostscript\10.08.0'
           New-Item -Path $key -Force | Out-Null
-          New-ItemProperty -Path $key -Name GS_DLL -PropertyType String -Value $dll -Force | Out-Null
+          New-ItemProperty -Path $key -Name GS_DLL -PropertyType String -Value $dll.FullName -Force | Out-Null
           New-ItemProperty -Path $key -Name GS_LIB -PropertyType String `
             -Value "$bin;$env:CONDA_PREFIX\Library\lib;$env:CONDA_PREFIX\Library\fonts" -Force | Out-Null
           Get-ItemProperty -Path $key | Format-List
