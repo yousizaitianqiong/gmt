@@ -61,14 +61,21 @@ jobs:
         with:
           arch: x64
 
-      - name: Show toolchain and dependencies
+      - name: Show toolchain
         shell: cmd
         run: |
           where cl
           cl 2>&1 | findstr /C:"Version"
-          echo CONDA_PREFIX=%CONDA_PREFIX%
-          dir "%CONDA_PREFIX%\Library\lib\netcdf.lib"
-          dir "%CONDA_PREFIX%\Library\bin\netcdf.dll"
+          echo VCToolsVersion=%VCToolsVersion%
+
+      - name: Show dependency prefix
+        shell: bash -el {0}
+        run: |
+          echo "CONDA_PREFIX=$CONDA_PREFIX"
+          echo "CONDA_PREFIX=$CONDA_PREFIX" >> "$GITHUB_ENV"
+          test -n "$CONDA_PREFIX"
+          ls -l "$CONDA_PREFIX/Library/lib/" | grep -Ei 'netcdf|pcre2|fftw|openblas' | head -12
+          command -v gswin64c || ls -1 "$CONDA_PREFIX/Library/bin/" | grep -i '^gswin' | head -3
 
       - name: Configure GMT
         shell: bash -el {0}
