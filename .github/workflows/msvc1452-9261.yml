@@ -65,6 +65,19 @@ jobs:
           choco install graphicsmagick --version 1.3.42 --no-progress
           "C:\Program Files\GraphicsMagick-1.3.42-Q8" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
+      - name: Point GraphicsMagick at the conda Ghostscript
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:CONDA_PREFIX 'Library\bin'
+          $dll = Join-Path $bin 'gsdll64.dll'
+          if (-not (Test-Path $dll)) { throw "gsdll64.dll not found in $bin" }
+          $key = 'HKLM:\Software\GPL Ghostscript\10.08.0'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name GS_DLL -PropertyType String -Value $dll -Force | Out-Null
+          New-ItemProperty -Path $key -Name GS_LIB -PropertyType String `
+            -Value "$bin;$env:CONDA_PREFIX\Library\lib;$env:CONDA_PREFIX\Library\fonts" -Force | Out-Null
+          Get-ItemProperty -Path $key | Format-List
+
       - name: Setup MSVC (runner default toolset)
         uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8
         with:
