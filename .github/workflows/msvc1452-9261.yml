@@ -1,0 +1,120 @@
+# Verification-only workflow for gmt#9261 on the MSVC toolchain used by the
+# Windows CI runner. This file exists only on the throwaway verification
+# branch and is not part of the candidate patch.
+name: MSVC 14.52 check for gmt#9261
+
+on:
+  push:
+    branches:
+      - verify/msvc1452-9261
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash -el {0}
+
+jobs:
+  build-and-test:
+    name: Build GMT with the runner MSVC and run trend_xy_plot
+    runs-on: windows-latest
+    env:
+      GMT_END_SHOW: off
+      INSTALLDIR: ${{ github.workspace }}/gmt-install-dir
+      COASTLINEDIR: ${{ github.workspace }}/coastline
+      MAMBA_ROOT_PREFIX: ${{ github.workspace }}/micromamba
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+
+      - name: Record the checked-out revision
+        shell: bash
+        run: |
+          git log -1 --format='tested_commit=%H%ntree=%T'
+          git status --porcelain=v1
+
+      - name: Setup micromamba
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39
+        with:
+          environment-name: gmt
+          create-args: >-
+            python=3.12
+            netcdf-c
+            pcre2
+            fftw
+            gdal
+            ghostscript
+            openblas
+
+      - name: Install GraphicsMagick (image comparison)
+        shell: pwsh
+        run: |
+          choco install graphicsmagick --version 1.3.42 --no-progress
+          "C:\Program Files\GraphicsMagick-1.3.42-Q8" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Setup MSVC (runner default toolset)
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8
+        with:
+          arch: x64
+
+      - name: Show toolchain and dependencies
+        shell: cmd
+        run: |
+          where cl
+          cl 2>&1 | findstr /C:"Version"
+          echo CONDA_PREFIX=%CONDA_PREFIX%
+          dir "%CONDA_PREFIX%\Library\lib\netcdf.lib"
+          dir "%CONDA_PREFIX%\Library\bin\netcdf.dll"
+
+      - name: Configure GMT
+        shell: bash -el {0}
+        run: |
+          mkdir -p coastline
+          bash ci/config-gmt.sh
+          mkdir -p build
+          cd build
+          cmake -G Ninja .. \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$CONDA_PREFIX/Library" \
+            -DNETCDF_DIR="$CONDA_PREFIX/Library" \
+            -DDO_EXAMPLES=FALSE \
+            -DDO_API_TESTS=OFF \
+            -DDO_SUPPLEMENT_TESTS=OFF
+
+      - name: Build GMT
+        shell: bash -el {0}
+        run: cmake --build build --parallel 4
+
+      - name: Install GMT
+        shell: bash -el {0}
+        run: |
+          cmake --build build --target install
+          echo "$INSTALLDIR/bin" >> "$GITHUB_PATH"
+
+      - name: Confirm the regression test is registered
+        shell: bash -el {0}
+        run: |
+          cd build
+          ctest -N -R 'trend_xy_plot' | tee ../ctest-list.txt
+          grep -q 'Test #[0-9]*: test/grdtrend/trend_xy_plot.sh' ../ctest-list.txt
+
+      - name: Run the regression test
+        shell: bash -el {0}
+        run: |
+          cd build
+          ctest -R 'trend_xy_plot' --output-on-failure --timeout 300
+
+      - name: Cross-check the 1-row and 1-column grids through the CLI
+        shell: bash -el {0}
+        run: |
+          export PATH="$INSTALLDIR/bin:$PATH"
+          mkdir -p cli-check && cd cli-check
+          gmt --version
+          gmt grdmath -R-1.2/1.2/-0.2/0.2 -I0.4 -r 0.5 X ADD X X MUL ADD X 3 POW ADD = row.grd
+          gmt grdinfo -Cn row.grd
+          gmt grdmath -R-0.2/0.2/-1.2/1.2 -I0.4 -r 0.5 Y ADD Y Y MUL ADD Y 3 POW ADD = column.grd
+          gmt grdinfo -Cn column.grd
