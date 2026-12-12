@@ -1526,6 +1526,14 @@ static inline bool gmtmap_inside_upper_boundary (double val, double max) {return
 static inline bool gmtmap_outside_lower_boundary (double val, double min) {return (val < min);}
 static inline bool gmtmap_outside_upper_boundary (double val, double max) {return (val > max);}
 
+GMT_LOCAL bool gmtmap_rect_je_coast (struct GMT_CTRL *GMT) {
+	/* On a rectangular -JE map, coast joins bin edges before clipping. A coarse
+	 * step outside the frame can trigger a false antipodal jump and leave a NaN
+	 * as the next edge's start (#9106). Refine these edges on both sides of the
+	 * frame and allow extra halvings near the antipode, where scale grows rapidly. */
+	return (GMT->current.map.coastline && GMT->common.R.oblique && GMT->current.proj.projection_GMT == GMT_AZ_EQDIST);
+}
+
 /*! gmtmap_rect_clip is an implementation of the Sutherland/Hodgman algorithm polygon clipping algorithm.
  * Basically, it compares the polygon to one boundary at the time, and clips the polygon to be inside
  * that boundary; this is then repeated for all boundaries.  Assumptions here are Cartesian coordinates
@@ -1535,7 +1543,7 @@ GMT_LOCAL uint64_t gmtmap_rect_clip (struct GMT_CTRL *GMT, double *lon, double *
 	size_t n_alloc = 0;
 	unsigned int side, in = 1, out = 0, j, np;
 	int cross = 0;
-	bool polygon;
+	bool polygon, je_coast = gmtmap_rect_je_coast (GMT), complement = false;
 	double *xtmp[2] = {NULL, NULL}, *ytmp[2] = {NULL, NULL}, xx[2], yy[2], border[4];
 	unsigned int (*clipper[4]) (double, double, double, double, double *, double *, double, bool (*inside) (double, double), bool (*outside) (double, double), int *);
 	bool (*inside[4]) (double, double);
@@ -1559,13 +1567,39 @@ GMT_LOCAL uint64_t gmtmap_rect_clip (struct GMT_CTRL *GMT, double *lon, double *
 	inside[GMT_BOTTOM] = inside[GMT_LEFT] = gmtmap_inside_lower_boundary;		outside[GMT_BOTTOM] = outside[GMT_LEFT] = gmtmap_outside_lower_boundary;
 	border[GMT_BOTTOM] = border[GMT_LEFT] = 0.0;	border[GMT_RIGHT] = GMT->current.map.width;	border[GMT_TOP] = GMT->current.map.height;
 
-	n_get = lrint (1.05*n+5);	/* Anticipate just a few crossings (5%)+5, allocate more later if needed */
+	n_get = lrint (1.05*n+5) + (je_coast ? 6 : 0);	/* Anticipate just a few crossings (5%)+5, allocate more later if needed */
 	/* Create a pair of arrays for holding input and output */
 	gmt_M_malloc4 (GMT, xtmp[0], ytmp[0], xtmp[1], ytmp[1], n_get, &n_alloc, double);
 
 	/* Get Cartesian map coordinates */
 
 	for (m = 0; m < n; m++) gmt_geo_to_xy (GMT, lon[m], lat[m], &xtmp[0][m], &ytmp[0][m]);
+
+	if (je_coast && polygon) {
+		/* A bin containing the antipode projects to the exterior of its ring.
+		 * Use the spare buffer to unwrap the bin about its first longitude,
+		 * so a bin crossing 180 degrees cannot enclose a distant antipode. */
+		double dlon, area = gmt_pol_area (xtmp[0], ytmp[0], n);
+		gmt_M_set_delta_lon (lon[0], GMT->current.proj.central_meridian + 180.0, dlon);
+		for (i = 0; i < n; i++) gmt_M_set_delta_lon (lon[0], lon[i], xtmp[1][i]);
+		if (area * gmt_pol_area (xtmp[1], lat, n) < 0.0 &&
+		    gmt_non_zero_winding (GMT, dlon, -GMT->current.proj.pole, xtmp[1], lat, n) == GMT_INSIDE) {
+			/* Add the frame in the opposite direction. Join at an outside
+			 * vertex on the same side, so the join itself is clipped away. */
+			double *px = xtmp[0], *py = ytmp[0], w = GMT->current.map.width, h = GMT->current.map.height;
+			double cx[4] = {0.0, w, w, 0.0}, cy[4] = {0.0, 0.0, h, h};
+			unsigned int corner, step = (area < 0.0) ? 1 : 3;
+			for (i = 0; i < n - 1; i++) if (px[i] < 0.0 || px[i] > w || py[i] < 0.0 || py[i] > h) break;
+			corner = (py[i] > h) ? ((px[i] > w) ? 2 : 3) : ((px[i] > w) ? 1 : 0);
+			memmove (&px[i+7], &px[i+1], (n-i-1) * sizeof (double));
+			memmove (&py[i+7], &py[i+1], (n-i-1) * sizeof (double));
+			for (j = 1; j <= 5; j++, corner = (corner + step) % 4) {
+				px[i+j] = cx[corner];	py[i+j] = cy[corner];
+			}
+			px[i+6] = px[i];	py[i+6] = py[i];
+			m += 6;	complement = true;
+		}
+	}
 
 #ifdef DEBUG
 	if (dump) {
@@ -1598,6 +1632,10 @@ GMT_LOCAL uint64_t gmtmap_rect_clip (struct GMT_CTRL *GMT, double *lon, double *
 
 	gmt_M_free (GMT, xtmp[1]);	/* Free the pairs of arrays that holds the last input array */
 	gmt_M_free (GMT, ytmp[1]);
+
+	/* A ring enclosing the entire frame cancels the frame path. Do not
+	 * paint its zero-area outline, which would leave a hairline. */
+	if (complement && gmt_M_is_zero (gmt_pol_area (xtmp[0], ytmp[0], m))) m = 0;
 
 	if (m) {	/* Reallocate and return the array with the final clipped polygon */
 		n_alloc = m;
@@ -6947,6 +6985,11 @@ uint64_t gmt_clip_to_map (struct GMT_CTRL *GMT, double *lon, double *lat, uint64
 	bool polygon;
 	double *xx = NULL, *yy = NULL;
 
+	/* For rectangular -JE coastlines even a ring entirely to one side
+	 * can contain the whole frame. Resolve its winding before culling. */
+	if (np > 2 && gmtmap_rect_je_coast (GMT) && !gmt_polygon_is_open (GMT, lon, lat, np))
+		return (gmtmap_rect_clip (GMT, lon, lat, np, x, y, &total_nx));
+
 	/* First check for trivial cases:  All points outside or all points inside */
 
 	for (i = out = out_x = out_y = 0; i < np; i++)  {
@@ -8085,7 +8128,7 @@ uint64_t gmtlib_lonpath (struct GMT_CTRL *GMT, double lon, double lat1, double l
 	size_t n_alloc = 0;
 	uint64_t n, k;
 	int n_try, pos;
-	bool keep_trying;
+	bool keep_trying, refine_coast = gmtmap_rect_je_coast (GMT);
 	double dlat, dlat0, *tlon = NULL, *tlat = NULL, x0, x1, y0, y1, d, min_gap, final_d, x_prev, y_prev;
 
 	/* The isfinite() is a patch for the crash reported in issue #9073. The crash occurs because lat1 = NaN,
@@ -8143,7 +8186,7 @@ uint64_t gmtlib_lonpath (struct GMT_CTRL *GMT, double lon, double lat1, double l
 			tlat[n] = tlat[n-1] + dlat;
 			if (gmt_M_y_is_lat (GMT, GMT_IN) && fabs (tlat[n]) > 90.0) tlat[n] = copysign (90.0, tlat[n]);
 			gmt_geo_to_xy (GMT, tlon[n], tlat[n], &x1, &y1);
-			if ((*GMT->current.map.jump) (GMT, x0, y0, x1, y1) || (y0 < GMT->current.proj.rect[YLO] || y0 > GMT->current.proj.rect[YHI]))
+			if ((*GMT->current.map.jump) (GMT, x0, y0, x1, y1) || (!refine_coast && (y0 < GMT->current.proj.rect[YLO] || y0 > GMT->current.proj.rect[YHI])))
 				keep_trying = false;
 			else {
 				d = hypot (x1 - x0, y1 - y0);
@@ -8154,7 +8197,7 @@ uint64_t gmtlib_lonpath (struct GMT_CTRL *GMT, double lon, double lat1, double l
 				else
 					keep_trying = false;
 			}
-		} while (keep_trying && n_try < 10);
+		} while (keep_trying && (n_try < 10 || (refine_coast && n_try < 20 && d > GMT->current.setting.map_line_step)));
 		/* See gmtlib_lonpath above (#8684). Limit to azimuthal full-sphere case to avoid
 		 * affecting projections where large chords are legitimate. */
 		if (gmt_M_is_azimuthal(GMT) && GMT->current.proj.f_horizon >= 180.0 - GMT_CONV4_LIMIT) {
@@ -8191,7 +8234,7 @@ uint64_t gmtlib_latpath (struct GMT_CTRL *GMT, double lat, double lon1, double l
 	size_t n_alloc = 0;
 	uint64_t k, n;
 	int n_try, pos;
-	bool keep_trying;
+	bool keep_trying, refine_coast = gmtmap_rect_je_coast (GMT);
 	double dlon, dlon0, *tlon = NULL, *tlat = NULL, x0, x1, y0, y1, d, min_gap, final_d, x_prev, y_prev;
 
 	if (GMT->current.map.parallel_straight == 2) {	/* Special non-sampling for gmtselect/grdlandmask */
@@ -8234,7 +8277,7 @@ uint64_t gmtlib_latpath (struct GMT_CTRL *GMT, double lat, double lon1, double l
 			n_try++;
 			tlon[n] = tlon[n-1] + dlon;
 			gmt_geo_to_xy (GMT, tlon[n], tlat[n], &x1, &y1);
-			if ((*GMT->current.map.jump) (GMT, x0, y0, x1, y1) || (y0 < GMT->current.proj.rect[YLO] || y0 > GMT->current.proj.rect[YHI]))
+			if ((*GMT->current.map.jump) (GMT, x0, y0, x1, y1) || (!refine_coast && (y0 < GMT->current.proj.rect[YLO] || y0 > GMT->current.proj.rect[YHI])))
 				keep_trying = false;
 			else {
 				d = hypot (x1 - x0, y1 - y0);
@@ -8245,7 +8288,7 @@ uint64_t gmtlib_latpath (struct GMT_CTRL *GMT, double lat, double lon1, double l
 				else
 					keep_trying = false;
 			}
-		} while (keep_trying && n_try < 10);
+		} while (keep_trying && (n_try < 10 || (refine_coast && n_try < 20 && d > GMT->current.setting.map_line_step)));
 		/* If the final projected step is far larger than the desired map_line_step, the parallel
 		 * crossed a projection singularity (antipode of azimuthal full-sphere pole). Mark with NaN
 		 * so gmt_geo_to_xy_line breaks the polyline (#8684). */

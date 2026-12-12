@@ -986,7 +986,10 @@ EXTERN_MSC int GMT_pscoast(void *V_API, int mode, void *args) {
 		gmt_map_basemap (GMT);
 	}
 
-	if (GMT->current.proj.projection_GMT == GMT_AZ_EQDIST && gmt_M_360_range (GMT->common.R.wesn[XLO], GMT->common.R.wesn[XHI]) && gmt_M_180_range (GMT->common.R.wesn[YHI], GMT->common.R.wesn[YLO])) {
+	/* A rectangular -JE map can have a global search region. Reinitializing
+	 * the projection with those bounds would lose the original corners. */
+	if (GMT->current.proj.projection_GMT == GMT_AZ_EQDIST && !GMT->common.R.oblique &&
+	    gmt_M_360_range (GMT->common.R.wesn[XLO], GMT->common.R.wesn[XHI]) && gmt_M_180_range (GMT->common.R.wesn[YHI], GMT->common.R.wesn[YLO])) {
 		int status[2] = {0, 0};
 		if (pscoast_check_antipode_status (GMT, &c, GMT_INSIDE, GMT->current.proj.central_meridian, GMT->current.proj.pole, status)) {
 			GMT_Report (API, GMT_MSG_WARNING, "pscoast_check_antipode_status crashed - not good\n");
