@@ -2593,10 +2593,28 @@ GMT_LOCAL void gmtapi_image_comment (struct GMTAPI_CTRL *API, unsigned int mode,
 	gmtapi_GI_comment (API, mode, arg, I->header);
 }
 
-/*! Update either command or remark field with text or command-line options */
-GMT_LOCAL void gmtapi_vector_comment (struct GMTAPI_CTRL *API, unsigned int mode, void *arg, struct GMT_VECTOR *V) {
+/*! Store plain text as a vector table header, keeping command and remark fields separate. */
+GMT_LOCAL int gmtapi_vector_comment (struct GMTAPI_CTRL *API, unsigned int mode, void *arg, struct GMT_VECTOR *V) {
+	if (mode == GMT_COMMENT_IS_TEXT || mode == GMT_COMMENT_IS_RESET) {
+		char *text = strdup (arg);
+		if (text == NULL) return GMT_MEMORY_ERROR;
+		if (mode == GMT_COMMENT_IS_RESET && V->n_headers) {
+			for (unsigned int k = 0; k < V->n_headers; k++) gmt_M_str_free (V->header[k]);
+			V->n_headers = 0;
+		}
+		else {
+			char **header = gmt_M_memory (API->GMT, V->header, V->n_headers + 1, char *);
+			if (header == NULL) {
+				gmt_M_str_free (text);
+				return GMT_MEMORY_ERROR;
+			}
+			V->header = header;
+		}
+		V->header[V->n_headers++] = text;
+	}
 	if (mode & GMT_COMMENT_IS_REMARK)  gmtapi_update_txt_item (API, mode, arg, GMT_GRID_REMARK_LEN160,  V->remark);
 	if (mode & GMT_COMMENT_IS_COMMAND) gmtapi_update_txt_item (API, mode, arg, GMT_GRID_COMMAND_LEN320, V->command);
+	return GMT_NOERROR;
 }
 
 /*! Update either command or remark field with text or command-line options */
@@ -4157,6 +4175,13 @@ GMT_LOCAL struct GMT_DATASET *gmtapi_import_dataset(struct GMTAPI_CTRL *API, int
 				break;
 		}
 		if (update) {	/* Means we got stuff and need to update the total dataset statistics so far */
+			if ((method & GMT_VIA_VECTOR) && V_obj->n_headers) {	/* The table owns its headers even when the columns are borrowed */
+				struct GMT_DATATABLE *T = D_obj->table[D_obj->n_tables-1];
+				if ((T->header = gmt_M_memory (GMT, NULL, V_obj->n_headers, char *)) == NULL) return_null (API, GMT_MEMORY_ERROR);
+				T->n_headers = V_obj->n_headers;
+				for (unsigned int k = 0; k < T->n_headers; k++)
+					if (!V_obj->header[k] || (T->header[k] = strdup (V_obj->header[k])) == NULL) return_null (API, GMT_MEMORY_ERROR);
+			}
 			D_obj->n_segments += D_obj->table[D_obj->n_tables-1]->n_segments;	/* Sum up total number of segments in the entire data set */
 			D_obj->n_records  += D_obj->table[D_obj->n_tables-1]->n_records;		/* Sum up total number of records in the entire data set */
 			/* Update segment IDs so they are sequential across many tables (gmtlib_read_table sets the ids relative to current table). */
@@ -7418,7 +7443,7 @@ GMT_LOCAL struct GMT_VECTOR *gmtapi_read_vector (struct GMT_CTRL *GMT, void *sou
 		gmt_chop (line);	/* Remove linefeeds */
 		if (strchr (GMT->current.setting.io_head_marker_in, line[0])) {
 			if (in_header_section) {
-				if (nh_alloc <= n_headers && (header = gmt_M_memory (GMT, NULL, nh_alloc += GMT_TINY_CHUNK, char *)) == NULL) return_null (GMT->parent, GMT_MEMORY_ERROR);
+				if (nh_alloc <= n_headers && (header = gmt_M_memory (GMT, header, nh_alloc += GMT_TINY_CHUNK, char *)) == NULL) return_null (GMT->parent, GMT_MEMORY_ERROR);
 				header[n_headers++] = strdup (line);
 			}
 			continue;
@@ -11913,8 +11938,8 @@ int GMT_Set_Comment (void *V_API, unsigned int family, unsigned int mode, void *
 		case GMT_IS_CUBE:	/* GMT cube */
 			gmtapi_cube_comment (API, mode, arg, container);
 			break;
-		case GMT_IS_VECTOR:	/* GMT Vector [PW: Why do we need these?]*/
-			gmtapi_vector_comment (API, mode, arg, container);
+		case GMT_IS_VECTOR:
+			error = gmtapi_vector_comment (API, mode, arg, container);
 			break;
 		case GMT_IS_MATRIX:	/* GMT Vector */
 			gmtapi_matrix_comment (API, mode, arg, container);

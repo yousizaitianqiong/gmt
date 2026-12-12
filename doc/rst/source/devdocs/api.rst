@@ -2348,6 +2348,12 @@ these modifiers result in a specially formatted comments beginning with
 "Command: " or "Remark: ", reflecting how this type of information is
 encoded in the headers.
 
+For a :ref:`GMT_VECTOR <struct-vector>`, **GMT_COMMENT_IS_TEXT** appends a
+header record. Combine it with **GMT_COMMENT_IS_RESET** to replace the
+existing records. When GMT_Read_Data_ imports the vector as a dataset via
+**GMT_VIA_VECTOR**, the table gets its own copy of the headers even if the
+numeric columns are passed by reference.
+
 Export Data Sets
 ----------------
 
