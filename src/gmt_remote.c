@@ -2026,7 +2026,10 @@ char *gmt_dataserver_url (struct GMTAPI_CTRL *API) {
 		}
 		/* else URL already holds the resolved base from the previous call */
 	}
-	else	/* Must use the URL as is */
-		snprintf (URL, GMT_LEN256-1, "%s", API->GMT->session.DATASERVER);
+	else {	/* Keep the cached URL paired with last_candidate. */
+		static char direct_url[GMT_LEN256];
+		snprintf (direct_url, GMT_LEN256-1, "%s", API->GMT->session.DATASERVER);
+		return (direct_url);
+	}
 	return (link);
 }
