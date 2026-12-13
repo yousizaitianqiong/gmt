@@ -478,7 +478,7 @@ GMT_LOCAL int gmtsupport_parse_pattern_new (struct GMT_CTRL *GMT, char *line, st
 		GMT->common.R.active[RSET] = false;
 
 		GMT_Report (GMT->parent, GMT_MSG_DEBUG, "Pattern image is in file %s\n", fill->pattern);
-		if ((fill->I = GMT_Read_Data (GMT->parent, GMT_IS_IMAGE, GMT_IS_FILE, GMT_IS_SURFACE, GMT_CONTAINER_AND_DATA, NULL, fill->pattern, NULL)) == NULL) {
+		if ((fill->I = GMT_Read_Data (GMT->parent, GMT_IS_IMAGE, GMT_IS_FILE, GMT_IS_SURFACE, GMT_CONTAINER_AND_DATA, NULL, &line[1], NULL)) == NULL) {
 			GMT_Report (GMT->parent, GMT_MSG_ERROR, "Unable to read image %s, no pattern set\n", fill->pattern);
 			return (GMT_RUNTIME_ERROR);
 		}
@@ -5302,12 +5302,15 @@ int gmt_locate_custom_symbol (struct GMT_CTRL *GMT, const char *in_name, char *n
 
 	if (gmt_file_is_cache (GMT->parent, name)) {
 		try_remote = true;	/* Is a cache file */
+		gmt_refresh_server (GMT->parent);
 		*pos = 1;
 	}
 	for (k = GMT_CUSTOM_DEF; k <= GMT_CUSTOM_EPS; k++) {
 		if (!try[k]) continue;	/* No need to check for this type of custom symbol*/
 		snprintf (file, PATH_MAX, "%s%s", name, ext[k]);	/* Full name of potential def|eps file */
-		if (gmt_getsharepath (GMT, "custom", &name[*pos], ext[k], path, R_OK) || gmtlib_getuserpath (GMT, &file[*pos], path)) {
+		if ((try_remote && GMT->parent->remote_dir)
+		    ? gmt_get_input_path (GMT, &file[*pos], path, R_OK, true) != NULL
+		    : (gmt_getsharepath (GMT, "custom", &name[*pos], ext[k], path, R_OK) || gmtlib_getuserpath (GMT, &file[*pos], path))) {
 			GMT_Report (GMT->parent, GMT_MSG_DEBUG, "Found custom symbol %s in %s\n", name, path);
 			return (int)k;	/* Found local *.def or *.eps file */
 		}
@@ -5325,7 +5328,9 @@ int gmt_locate_custom_symbol (struct GMT_CTRL *GMT, const char *in_name, char *n
 		 * which can happen when we look for *.def but the file is actually a *.eps [Example 46] */
 		*pos = gmt_download_file_if_not_found (GMT, file, 4);
 		/* Here, pos is position of first character in the name after any leading URLs or @ [0] */
-		if (gmt_getsharepath (GMT, "custom", &name[*pos], ext[k], path, R_OK) || gmtlib_getuserpath (GMT, &file[*pos], path)) {
+		if ((try_remote && GMT->parent->remote_dir)
+		    ? gmt_get_input_path (GMT, &file[*pos], path, R_OK, true) != NULL
+		    : (gmt_getsharepath (GMT, "custom", &name[*pos], ext[k], path, R_OK) || gmtlib_getuserpath (GMT, &file[*pos], path))) {
 			GMT_Report (GMT->parent, GMT_MSG_DEBUG, "Found custom symbol %s in %s\n", name, path);
 			return (int)k;	/* Found local *.def or *.eps file */
 		}
@@ -9059,7 +9064,7 @@ struct GMT_PALETTE *gmt_get_palette (struct GMT_CTRL *GMT, char *file, enum GMT_
 	   a CPT for quick/dirty work provided mode == GMT_CPT_OPTIONAL and hence zmin/zmax are set to the desired data range */
 
 	struct GMT_PALETTE *P = NULL;
-	unsigned int continuous = (file && strchr(file,',')), first = 0;
+	unsigned int continuous = (file && strchr(file,','));
 	char *master = NULL;
 
 	if (mode == GMT_CPT_REQUIRED) {	/* The calling function requires the CPT to be present; GMT_Read_Data will work or fail accordingly */
@@ -9078,9 +9083,7 @@ struct GMT_PALETTE *gmt_get_palette (struct GMT_CTRL *GMT, char *file, enum GMT_
 	   For 2 & 3 we take the master table and linearly stretch the z values to fit the range, or honor default range for dynamic CPTs.
 	*/
 
-	if (gmt_file_is_cache (GMT->parent, file))	/* Must be a cache file */
-		first = gmt_download_file_if_not_found (GMT, file, 0);
-	if (first == 0)	/* Check if given a master or a real file */
+	if (!gmt_file_is_cache (GMT->parent, file))	/* Leave @files to GMT_Read_Data. */
 		master = gmt_is_cpt_master (GMT, file);
 	if (master) {	/* Take master cpt and stretch to fit data range using continuous colors */
 		char *current_cpt = NULL;
@@ -9140,7 +9143,7 @@ struct GMT_PALETTE *gmt_get_palette (struct GMT_CTRL *GMT, char *file, enum GMT_
 	}
 	else if (file) {	/* Gave a CPT file */
 		GMT_Report (GMT->parent, GMT_MSG_DEBUG, "CPT argument %s understood to be a regular CPT table\n", file);
-		P = GMT_Read_Data (GMT->parent, GMT_IS_PALETTE, GMT_IS_FILE, GMT_IS_NONE, GMT_READ_NORMAL, NULL, &file[first], NULL);
+		P = GMT_Read_Data (GMT->parent, GMT_IS_PALETTE, GMT_IS_FILE, GMT_IS_NONE, GMT_READ_NORMAL, NULL, file, NULL);
 	}
 	else
 		GMT_Report (GMT->parent, GMT_MSG_ERROR, "No CPT file or master given?\n");
@@ -11999,12 +12002,8 @@ int gmt_decorate_prep (struct GMT_CTRL *GMT, struct GMT_DECORATE *G, double xyz[
 		G->X = gmt_make_profiles (GMT, G->flag, G->option, G->do_interpolate, true, false, 0.0, GMT_TRACK_FILL, xyz, &dummy);
 	}
 	else if (G->crossing == GMT_DECORATE_XCURVE) {
-		unsigned int first = 0;
-		if (gmt_file_is_cache (GMT->parent, G->file)) {	/* Must be a cache file */
-			first = gmt_download_file_if_not_found (GMT, G->file, 0);
-		}
 		gmt_disable_bghio_opts (GMT);	/* Do not want any -b -g -h -i -o to affect the reading this file */
-		if ((G->X = GMT_Read_Data (GMT->parent, GMT_IS_DATASET, GMT_IS_FILE, GMT_IS_LINE, GMT_READ_NORMAL, NULL, &G->file[first], NULL)) == NULL) {	/* Failure to read the file */
+		if ((G->X = GMT_Read_Data (GMT->parent, GMT_IS_DATASET, GMT_IS_FILE, GMT_IS_LINE, GMT_READ_NORMAL, NULL, G->file, NULL)) == NULL) {	/* Failure to read the file */
 			GMT_Report (GMT->parent, GMT_MSG_ERROR, "Option -%c:  Crossing file %s does not exist or had no data records\n", G->flag, G->file);
 			error++;
 		}
@@ -12027,7 +12026,6 @@ int gmt_decorate_prep (struct GMT_CTRL *GMT, struct GMT_DECORATE *G, double xyz[
 		gmt_reenable_bghio_opts (GMT);	/* Recover settings provided by user (if -b -g -h -i were used at all) */
 	}
 	else if (G->fixed) {
-		unsigned int first = 0;
 		struct GMT_DATASET *T = NULL;
 		struct GMT_DATASEGMENT *S = NULL;
 		double xy[2];
@@ -12035,11 +12033,8 @@ int gmt_decorate_prep (struct GMT_CTRL *GMT, struct GMT_DECORATE *G, double xyz[
 		if ((error = GMT_Set_Columns (GMT->parent, GMT_IN, 2, GMT_COL_FIX_NO_TEXT))) {
 			return (error);
 		}
-		if (gmt_file_is_cache (GMT->parent, G->file)) {	/* Must be a cache file */
-			first = gmt_download_file_if_not_found (GMT, G->file, 0);
-		}
 		gmt_disable_bghio_opts (GMT);	/* Do not want any -b -g -h -i -o to affect the reading from -F files */
-		if ((T = GMT_Read_Data (GMT->parent, GMT_IS_DATASET, GMT_IS_FILE, GMT_IS_POINT, GMT_READ_NORMAL, NULL, &G->file[first], NULL)) == NULL) {
+		if ((T = GMT_Read_Data (GMT->parent, GMT_IS_DATASET, GMT_IS_FILE, GMT_IS_POINT, GMT_READ_NORMAL, NULL, G->file, NULL)) == NULL) {
 			GMT_Report (GMT->parent, GMT_MSG_ERROR, "Option -%c:  Could not open file %s\n", G->flag, G->file);
 			error++;
 			return (error);
@@ -12121,11 +12116,7 @@ int gmt_contlabel_prep (struct GMT_CTRL *GMT, struct GMT_CONTOUR *G, double xyz[
 		G->X = gmt_make_profiles (GMT, G->flag, G->option, G->do_interpolate, true, false, 0.0, GMT_TRACK_FILL, xyz, &dummy);
 	}
 	else if (G->crossing == GMT_CONTOUR_XCURVE) {
-		unsigned int first = 0;
-		if (gmt_file_is_cache (GMT->parent, G->file)) {	/* Must be a cache file */
-			first = gmt_download_file_if_not_found (GMT, G->file, 0);
-		}
-		if ((G->X = GMT_Read_Data (GMT->parent, GMT_IS_DATASET, GMT_IS_FILE, GMT_IS_LINE, GMT_READ_NORMAL, NULL, &G->file[first], NULL)) == NULL) {	/* Failure to read the file */
+		if ((G->X = GMT_Read_Data (GMT->parent, GMT_IS_DATASET, GMT_IS_FILE, GMT_IS_LINE, GMT_READ_NORMAL, NULL, G->file, NULL)) == NULL) {	/* Failure to read the file */
 			GMT_Report (GMT->parent, GMT_MSG_ERROR, "Option -%c:  Crossing file %s does not exist or had no data records\n", G->flag, G->file);
 			error++;
 		}
@@ -12147,7 +12138,6 @@ int gmt_contlabel_prep (struct GMT_CTRL *GMT, struct GMT_CONTOUR *G, double xyz[
 		}
 	}
 	else if (G->fixed) {
-		unsigned int first = 0;
 		struct GMT_DATASET *T = NULL;
 		struct GMT_DATASEGMENT *S = NULL;
 		double xy[2];
@@ -12158,10 +12148,7 @@ int gmt_contlabel_prep (struct GMT_CTRL *GMT, struct GMT_CONTOUR *G, double xyz[
 		if ((error = GMT_Set_Columns (GMT->parent, GMT_IN, 2, GMT_COL_FIX))) {
 			return (error);
 		}
-		if (gmt_file_is_cache (GMT->parent, G->file)) {	/* Must be a cache file */
-			first = gmt_download_file_if_not_found (GMT, G->file, 0);
-		}
-		if ((T = GMT_Read_Data (GMT->parent, GMT_IS_DATASET, GMT_IS_FILE, GMT_IS_POINT, GMT_READ_NORMAL, NULL, &G->file[first], NULL)) == NULL) {
+		if ((T = GMT_Read_Data (GMT->parent, GMT_IS_DATASET, GMT_IS_FILE, GMT_IS_POINT, GMT_READ_NORMAL, NULL, G->file, NULL)) == NULL) {
 			GMT_Report (GMT->parent, GMT_MSG_ERROR, "Option -%c:  Could not open file %s\n", G->flag, G->file);
 			error++;
 			return (error);
@@ -18554,12 +18541,12 @@ unsigned int gmt_parse_array (struct GMT_CTRL *GMT, char option, char *argument,
 	if (gmt_file_is_cache (GMT->parent, argument) || gmt_M_file_is_url (argument)) {	/* Remote file, must check */
 		char path[PATH_MAX] = {""};
 		unsigned int first = gmt_download_file_if_not_found (GMT, argument, GMT_CACHE_DIR);
-		if (gmt_getdatapath (GMT, &argument[first], path, R_OK) == NULL) {	/* Remote file was not found? */
+		if (gmt_get_input_path (GMT, &argument[first], path, R_OK, true) == NULL) {	/* Remote file was not found? */
 			GMT_Report (GMT->parent, GMT_MSG_ERROR, "Cannot find/open file %s\n", &argument[first]);
 			return (GMT_PARSE_ERROR);
 		}
 		/* File successfully downloaded, just refer to it by actual name */
-		T->file = strdup (&argument[first]);
+		T->file = strdup (path);
 		return (GMT_NOERROR);
 	}
 

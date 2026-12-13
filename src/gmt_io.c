@@ -4255,7 +4255,7 @@ GMT_LOCAL int gmtio_nc_inq_varid (int ncid, const char *varnm, int *grpid, int *
 }
 
 /*! . */
-GMT_LOCAL FILE *gmtio_nc_fopen (struct GMT_CTRL *GMT, const char *filename, const char *mode) {
+GMT_LOCAL FILE *gmtio_nc_fopen (struct GMT_CTRL *GMT, const char *filename, const char *mode, bool remote) {
 /* Open a netCDF file for column I/O. Append ?var1/var2/... to indicate the requested columns.
  * Currently only reading is supported.
  * The routine returns a fake file pointer (in fact the netCDF file ID), but stores
@@ -4288,7 +4288,7 @@ GMT_LOCAL FILE *gmtio_nc_fopen (struct GMT_CTRL *GMT, const char *filename, cons
 		"%[^?]?%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]/%[^/]",
 		file, varnm[0], varnm[1], varnm[2], varnm[3], varnm[4], varnm[5], varnm[6], varnm[7], varnm[8], varnm[9], varnm[10],
 		varnm[11], varnm[12], varnm[13], varnm[14], varnm[15], varnm[16], varnm[17], varnm[18], varnm[19]) - 1;
-	if (gmt_getdatapath (GMT, file, path, R_OK) == NULL) return (NULL);	/* No such file */
+	if (gmt_get_input_path (GMT, file, path, R_OK, remote) == NULL) return (NULL);	/* No such file */
 	if (gmt_nc_open (GMT, path, NC_NOWRITE, &GMT->current.io.ncid)) return (NULL);
 	pstr = strrchr (filename, ',');
 	qstr = strchr (filename, '?');
@@ -5227,13 +5227,13 @@ FILE * gmt_fopen (struct GMT_CTRL *GMT, const char *filename, const char *mode) 
 	if (mode[0] != 'r')	/* Open file for writing (so cannot be netCDF) */
 		return (fopen (&filename[first], mode));
 	else if (GMT->common.b.active[GMT_IN]) {	/* Definitely not netCDF */
-		if ((c = gmt_getdatapath (GMT, &filename[first], path, R_OK)) == NULL) return NULL;
+		if ((c = gmt_get_input_path (GMT, &filename[first], path, R_OK, first != 0)) == NULL) return NULL;
 		return (fopen (c, mode));
 	}
 	else if (gmt_M_compat_check (GMT, 4) && GMT->common.b.varnames[0])	/* Definitely netCDF */
-		return (gmtio_nc_fopen (GMT, &filename[first], mode));
+		return (gmtio_nc_fopen (GMT, &filename[first], mode, first != 0));
 	else if (strchr (&filename[first], '?'))	/* Definitely netCDF */
-		return (gmtio_nc_fopen (GMT, &filename[first], mode));
+		return (gmtio_nc_fopen (GMT, &filename[first], mode, first != 0));
 #ifdef WIN32
 	else if (!strcmp (&filename[first], "NUL"))	/* Special case of /dev/null under Windows */
 #else
@@ -5244,9 +5244,9 @@ FILE * gmt_fopen (struct GMT_CTRL *GMT, const char *filename, const char *mode) 
 		return (fopen (c, mode));
 	}
 	else {	/* Maybe netCDF */
-		fd = gmtio_nc_fopen (GMT, &filename[first], mode);
+		fd = gmtio_nc_fopen (GMT, &filename[first], mode, first != 0);
 		if (!fd) {	/* No, was not a netCDF file */
-			if ((c = gmt_getdatapath (GMT, &filename[first], path, R_OK)) != NULL) {	/* Got the file path */
+			if ((c = gmt_get_input_path (GMT, &filename[first], path, R_OK, first != 0)) != NULL) {	/* Got the file path */
 				char *ext = gmt_get_ext (c);	/* Get pointer to extension (or NULL if no extension) */
 				if (ext && mode[0] == 'r' && (!strncasecmp (ext, "shp", 3U) || !strncasecmp(ext, "geojson", 7U) || !strncasecmp(ext, "json", 4U) )) {
 					/* Got a shapefile or geojson file for reading */
@@ -5521,7 +5521,7 @@ char *gmtlib_getuserpath (struct GMT_CTRL *GMT, const char *stem, char *path) {
 }
 
 /*! . */
-char *gmt_getdatapath (struct GMT_CTRL *GMT, const char *stem, char *path, int mode) {
+char *gmt_get_input_path (struct GMT_CTRL *GMT, const char *stem, char *path, int mode, bool remote) {
 	/* stem is the name of the file, e.g., grid.img
 	 * path is the full path to the file in question
 	 * Returns full pathname if a workable path was found
@@ -5532,7 +5532,9 @@ char *gmt_getdatapath (struct GMT_CTRL *GMT, const char *stem, char *path, int m
 	int t_data;
 	size_t L;
 	bool found = false;
-	char *udir[4] = {GMT->session.USERDIR, GMT->session.DATADIR, GMT->session.CACHEDIR, NULL}, dir[PATH_MAX];
+	char *userdir = remote ? gmt_M_remote_dir (GMT) : GMT->session.USERDIR;
+	char *cachedir = remote ? gmt_M_remote_cache (GMT) : GMT->session.CACHEDIR;
+	char *udir[4] = {userdir, GMT->session.DATADIR, cachedir, NULL}, dir[PATH_MAX];
 	char path_separator[2] = {',', '\0'}, serverdir[PATH_MAX] = {""};
 #ifdef HAVE_DIRENT_H_
 	size_t N;
@@ -5563,7 +5565,7 @@ char *gmt_getdatapath (struct GMT_CTRL *GMT, const char *stem, char *path, int m
 
 	/* Not found, see if there is a file in the GMT_{USER,DATA,CACHE}DIR directories [if set] */
 
-	snprintf (serverdir, PATH_MAX, "%s/server", GMT->session.USERDIR);	udir[3] = serverdir;
+	snprintf (serverdir, PATH_MAX, "%s/server", userdir);	udir[3] = serverdir;
 
 	for (d = 0; d < 4; d++) {	/* Loop over USER, DATA and CACHE dirs */
 		if (!udir[d]) continue;	/* This directory was not set */
@@ -5594,7 +5596,7 @@ char *gmt_getdatapath (struct GMT_CTRL *GMT, const char *stem, char *path, int m
 
 	/* Check special case of a local tile */
 	if ((t_data = gmt_file_is_a_tile (GMT->parent, stem, GMT_LOCAL_DIR)) != GMT_NOTSET) {
-		snprintf (path, PATH_MAX, "%s%s%s%s", GMT->session.USERDIR, GMT->parent->remote_info[t_data].dir, GMT->parent->remote_info[t_data].file, stem);
+		snprintf (path, PATH_MAX, "%s%s%s%s", userdir, GMT->parent->remote_info[t_data].dir, GMT->parent->remote_info[t_data].file, stem);
 		found = (!access (path, F_OK));
 		if (found && gmtio_file_is_readable (GMT, path)) {
 			if (mode == R_OK) GMT_Report (GMT->parent, GMT_MSG_DEBUG, "Found readable file %s\n", path);
@@ -5628,6 +5630,11 @@ char *gmt_getdatapath (struct GMT_CTRL *GMT, const char *stem, char *path, int m
 	}
 
 	return (NULL);	/* No file found, give up */
+}
+
+/*! Reading an @file must not change where subsequent plain files are found. */
+char *gmt_getdatapath (struct GMT_CTRL *GMT, const char *stem, char *path, int mode) {
+	return gmt_get_input_path (GMT, stem, path, mode, false);
 }
 
 /*! . */
@@ -5782,7 +5789,7 @@ int gmt_access (struct GMT_CTRL *GMT, const char* filename, int mode) {
 		char path[PATH_MAX] = {""};
 		if ((k_data = gmt_remote_no_extension (GMT->parent, filename)) != GMT_NOTSET)	/* A remote @filename_xxm|s grid without extension */
 			strcat (file, GMT->parent->remote_info[k_data].ext);	/* Must supply the .extension */
-		return (gmt_getdatapath (GMT, file, path, mode) ? 0 : GMT_NOTSET);
+		return (gmt_get_input_path (GMT, file, path, mode, first != 0) ? 0 : GMT_NOTSET);
 	}
 	/* If we get here then mode is bad (X_OK)? */
 	GMT_Report (GMT->parent, GMT_MSG_ERROR, "GMT: Bad mode (%d) passed to gmt_access\n", mode);

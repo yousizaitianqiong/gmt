@@ -288,7 +288,7 @@ EXTERN_MSC int GMT_gmtget (void *V_API, int mode, void *args) {
 					else {
 						sprintf (file, "@%s", API->remote_info[k].file);
 						gmt_download_file_if_not_found (GMT, file, GMT_AUTO_DIR);
-						if (gmt_getdatapath (GMT, &file[1], path, R_OK) == NULL) missing = true;
+						if (gmt_get_input_path (GMT, &file[1], path, R_OK, true) == NULL) missing = true;
 					}
 				}
 			}
@@ -303,12 +303,12 @@ EXTERN_MSC int GMT_gmtget (void *V_API, int mode, void *args) {
 		if (!strncmp (Ctrl->D.dir, "all", 3U) || !strncmp (Ctrl->D.dir, "cache", 5U)) {	/* Want cache */
 			char line[GMT_LEN256] = {""}, hashpath[PATH_MAX] = {""};
 			FILE *fp = NULL;
-			if (access (GMT->session.CACHEDIR, R_OK) && gmt_mkdir (GMT->session.CACHEDIR)) {	/* Have or just made a server subdirectory */
+			if (access (gmt_M_remote_cache (GMT), R_OK) && gmt_mkdir (gmt_M_remote_cache (GMT))) {	/* Have or just made a server subdirectory */
 				GMT_Report (API, GMT_MSG_NOTICE, "Unable to create or find your cache directory\n");
 				Return (GMT_RUNTIME_ERROR);
 			}
 			/* Read gmt_hash_server.txt, loop over lines, call gmt_download */
-			snprintf (hashpath, PATH_MAX, "%s/%s", GMT->session.USERDIR, GMT_HASH_SERVER_FILE);
+			snprintf (hashpath, PATH_MAX, "%s/%s", gmt_M_remote_dir (GMT), GMT_HASH_SERVER_FILE);
 			if ((fp = fopen (hashpath, "r")) == NULL) {
 				GMT_Report (API, GMT_MSG_ERROR, "Unable to access or read %s\n", hashpath);
 				Return (GMT_RUNTIME_ERROR);
@@ -317,7 +317,7 @@ EXTERN_MSC int GMT_gmtget (void *V_API, int mode, void *args) {
 			while (fscanf (fp, "%s %*s %*s", line) == 1) {
 				sprintf (file, "@%s", line);
 				gmt_download_file_if_not_found (GMT, file, GMT_AUTO_DIR);
-				if (gmt_getdatapath (GMT, &file[1], path, R_OK) == NULL) missing = true;
+				if (gmt_get_input_path (GMT, &file[1], path, R_OK, true) == NULL) missing = true;
 			}
 			fclose (fp);
 		}

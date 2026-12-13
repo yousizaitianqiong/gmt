@@ -872,7 +872,7 @@ EXTERN_MSC int GMT_pslegend (void *V_API, int mode, void *args) {
 						case 'I':	/* Image record [use GMT_psimage] */
 							sscanf (&line[2], "%s %s %s", image, size, key);
 							first = gmt_download_file_if_not_found (GMT, image, GMT_CACHE_DIR);
-							if (gmt_getdatapath (GMT, &image[first], path, R_OK) == NULL) {
+							if (!gmt_get_input_path (GMT, &image[first], path, R_OK, first != 0)) {
 								GMT_Report (API, GMT_MSG_ERROR, "Cannot find/open file %s.\n", &image[first]);
 								continue;
 							}
@@ -1447,7 +1447,7 @@ EXTERN_MSC int GMT_pslegend (void *V_API, int mode, void *args) {
 						case 'I':	/* Image record [use GMT_psimage]: I imagefile width justification */
 							sscanf (&line[2], "%s %s %s", image, size, key);
 							first = gmt_download_file_if_not_found (GMT, image, GMT_CACHE_DIR);
-							if (gmt_getdatapath (GMT, &image[first], path, R_OK) == NULL) {
+							if (!gmt_get_input_path (GMT, &image[first], path, R_OK, first != 0)) {
 								GMT_Report (API, GMT_MSG_ERROR, "Cannot find/open file %s.\n", &image[first]);
 								Return (GMT_FILE_NOT_FOUND);
 							}
@@ -1460,7 +1460,8 @@ EXTERN_MSC int GMT_pslegend (void *V_API, int mode, void *args) {
 							pslegend_fillcell (GMT, Ctrl->D.refpoint->x, row_base_y-row_height, row_base_y+gap, x_off_col, &d_line_after_gap, n_columns, fill);
 							x_off = Ctrl->D.refpoint->x;
 							x_off += (justify%4 == 1) ? Ctrl->C.off[GMT_X] : ((justify%4 == 3) ? Ctrl->D.R.dim[GMT_X] - Ctrl->C.off[GMT_X] : 0.5 * Ctrl->D.R.dim[GMT_X]);
-							sprintf (buffer, "-O -K %s -Dx%gi/%gi+j%s+w%s --GMT_HISTORY=readonly", &image[first], x_off, row_base_y, key, size);
+							/* Keep the remote marker so psimage selects the same server cache. */
+							sprintf (buffer, "-O -K %s -Dx%gi/%gi+j%s+w%s --GMT_HISTORY=readonly", image[0] == '@' ? image : &image[first], x_off, row_base_y, key, size);
 							GMT_Report (API, GMT_MSG_DEBUG, "RUNNING: gmt psimage %s\n", buffer);
 							status = GMT_Call_Module (API, "psimage", GMT_MODULE_CMD, buffer);	/* Plot the image */
 							if (status) {

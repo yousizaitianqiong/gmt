@@ -2632,7 +2632,7 @@ int gmt_read_img (struct GMT_CTRL *GMT, char *imgfile, struct GMT_GRID *Grid, do
 	struct GMT_GRID_HEADER_HIDDEN *HH = gmt_get_H_hidden (Grid->header);
 
 	first = gmt_download_file_if_not_found (GMT, imgfile, GMT_CACHE_DIR);
-	if (!gmt_getdatapath (GMT, &imgfile[first], file, R_OK)) return (GMT_GRDIO_FILE_NOT_FOUND);
+	if (!gmt_get_input_path (GMT, &imgfile[first], file, R_OK, first != 0)) return (GMT_GRDIO_FILE_NOT_FOUND);
 	if (stat (file, &buf)) return (GMT_GRDIO_STAT_FAILED);	/* Inquiry about file failed somehow */
 
 	switch (buf.st_size) {	/* Known sizes are 1 or 2 min at lat_max = ~72, ~80, or ~85.  Set exact latitude */
@@ -3422,7 +3422,7 @@ int gmt_raster_type (struct GMT_CTRL *GMT, char *file, bool extra) {
 		F = strdup (file);
 
 	if ((p = strstr(F, "=gd")) != NULL) *p = '\0';	/* Chop off any =gd<stuff> so that the opening test doesn't fail */
-	if (!gmt_getdatapath (GMT, F, path, R_OK)) {
+	if (!gmt_get_input_path (GMT, F, path, R_OK, gmt_M_file_is_remote (file) || gmt_M_file_is_url (file))) {
 		gmt_M_str_free (F);
 		return GMT_GRDIO_FILE_NOT_FOUND;
 	}

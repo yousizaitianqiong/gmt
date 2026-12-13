@@ -215,7 +215,7 @@ GMT_LOCAL struct GMT_DATA_INFO *gmtremote_data_load (struct GMTAPI_CTRL *API, in
 
 	struct GMT_CTRL *GMT = API->GMT;
 
-	snprintf (file, PATH_MAX, "%s/%s", GMT->session.USERDIR, GMT_INFO_SERVER_FILE);
+	snprintf (file, PATH_MAX, "%s/%s", gmt_M_remote_dir (GMT), GMT_INFO_SERVER_FILE);
 
 	GMT_Report (API, GMT_MSG_DEBUG, "Load contents from %s\n", file);
 	*n = 0;
@@ -318,12 +318,12 @@ GMT_LOCAL struct GMT_DATA_INFO *gmtremote_data_load (struct GMTAPI_CTRL *API, in
 		size_t L;
 
 		GMT->current.io.new_data_list = false;	/* We only do this once after a gmt_data_server.txt update */
-		if (GMT->session.USERDIR == NULL) goto out_of_here;	/* Cannot have server data if no user directory is set */
-		if (access (GMT->session.USERDIR, R_OK)) goto out_of_here;	/* Set, but have not made a user directory yet, so cannot have any remote data yet either */
+		if (gmt_M_remote_dir (GMT) == NULL) goto out_of_here;	/* Cannot have server data if no user directory is set */
+		if (access (gmt_M_remote_dir (GMT), R_OK)) goto out_of_here;	/* Set, but have not made a user directory yet, so cannot have any remote data yet either */
 
 		for (k = 0; k < *n; k++) {	/* Check the release date of each data set that has been downloaded against the local file date */
 			if (sscanf (I[k].date, "%d-%d-%d", &kyear, &kmonth, &kday) != 3) continue;	/* Maybe malformed datestring or on purpose to never check */
-			snprintf (file, PATH_MAX, "%s/%s%s", GMT->session.USERDIR, I[k].dir, I[k].file);	/* Local path, may end in slash if a tile directory*/
+			snprintf (file, PATH_MAX, "%s/%s%s", gmt_M_remote_dir (GMT), I[k].dir, I[k].file);	/* Local path, may end in slash if a tile directory*/
 			if ((L = strlen (file) - 1) && file[L] == '/') file[L] = '\0';	/* Chop off trailing / that indicates directory of tiles */
 			if (access (file, R_OK)) continue;	/* No such file or directory yet */
 			/* Here we have a local copy of this remote file or directory - we examine its creation date */
@@ -959,7 +959,7 @@ GMT_LOCAL char * gmtlib_prepend_server_name (struct GMT_CTRL *GMT, bool cache) {
 	unsigned int k;
 	if (GMT->session.DATASERVER == NULL) return NULL;	/* Not initialized yet */
 	for (k = 0; k < 3; k++) {
-		if (!strcmp (GMT->session.DATASERVER, ghost_server[k]))
+		if (!strcasecmp (GMT->session.DATASERVER, ghost_server[k]))
 			return (ghost_server[k]);
 	}
 	if (k > 3) k--;	/* Since oceania is the same as server in this context */
@@ -967,7 +967,7 @@ GMT_LOCAL char * gmtlib_prepend_server_name (struct GMT_CTRL *GMT, bool cache) {
 }
 
 GMT_LOCAL void gmtremote_init_paths (struct GMTAPI_CTRL *API) {
-	/* If GMT_DATA_SERVER is static|test|candidate then we need to update internal paths */
+	/* Use separate directories when the active server is static, test, or candidate. */
 	char *srv_dir = NULL, path[PATH_MAX] = {""};
 	struct GMT_CTRL *GMT = API->GMT;	/* Short hand */
 
@@ -975,17 +975,15 @@ GMT_LOCAL void gmtremote_init_paths (struct GMTAPI_CTRL *API) {
 	GMT_Report (API, GMT_MSG_DEBUG, "GMT_DATA_SERVER is %s\n", (GMT->session.DATASERVER == NULL) ? "NOT set" : GMT->session.DATASERVER);
 	if (GMT->session.DATASERVER == NULL) return;
 	if ((srv_dir = gmtlib_prepend_server_name (GMT, false)) == NULL) return;
-	if (!strcmp (srv_dir, "server") || !strcmp ("oceania", GMT_DATA_SERVER)) return;
+	if (!strcmp (srv_dir, "server")) return;
 
-	/* One of the ghost-servers */
-	gmt_M_str_free (GMT->session.USERDIR);
-	gmt_M_str_free (GMT->session.CACHEDIR);
+	/* Keep the user's local search paths intact when using a separate data server. */
 	snprintf (path, PATH_MAX, "%s/.gmt/%s", GMT->session.HOMEDIR, srv_dir);
-	GMT->session.USERDIR = gmt_strdup_noquote (path);
+	API->remote_dir = gmt_strdup_noquote (path);
 	snprintf (path, PATH_MAX, "%s/.gmt/%s/cache", GMT->session.HOMEDIR, srv_dir);
-	GMT->session.CACHEDIR = gmt_strdup_noquote (path);
+	API->remote_cache = gmt_strdup_noquote (path);
 	API->paths_initialized = true;
-	GMT_Report (API, GMT_MSG_DEBUG, "USERDIR is now %s and CACHEDIR is now %s\n", GMT->session.USERDIR, GMT->session.CACHEDIR);
+	GMT_Report (API, GMT_MSG_DEBUG, "Remote data directory is %s and cache is %s\n", API->remote_dir, API->remote_cache);
 }
 
 GMT_LOCAL int gmtremote_refresh (struct GMTAPI_CTRL *API, unsigned int index) {
@@ -1015,14 +1013,14 @@ GMT_LOCAL int gmtremote_refresh (struct GMTAPI_CTRL *API, unsigned int index) {
 	struct LOCFILE_FP *LF = NULL;
 
 	if (GMT->current.io.refreshed[index]) return GMT_NOERROR;	/* Already been here */
-	gmtremote_init_paths (API);	/* Initialize USERDIR and CACHEDIR for ghost-servers */
+	gmtremote_init_paths (API);	/* Select the active server directories */
 
 	/* Set the full local path to the index_file */
-	snprintf (indexpath, PATH_MAX, "%s/%s", GMT->session.USERDIR, index_file);
+	snprintf (indexpath, PATH_MAX, "%s/%s", gmt_M_remote_dir (GMT), index_file);
 
 	if (access (indexpath, R_OK)) {    /* Not found locally so need to download the first time */
 		char serverdir[PATH_MAX] = {""};
-		snprintf (serverdir, PATH_MAX, "%s", GMT->session.USERDIR);
+		snprintf (serverdir, PATH_MAX, "%s", gmt_M_remote_dir (GMT));
 		if (access (serverdir, R_OK) && gmt_mkdir (serverdir)) {
 			GMT_Report (API, GMT_MSG_ERROR, "Unable to create GMT server directory : %s\n", serverdir);
 			return 1;
@@ -1113,7 +1111,11 @@ GMT_LOCAL int gmtremote_refresh (struct GMTAPI_CTRL *API, unsigned int index) {
 
 			O = gmtremote_hash_load (GMT, old_indexpath, &nO);	/* Read in the old array of hash structs */
 			for (o = 0; o < nO; o++) {	/* Loop over items in old file */
-				if (gmt_getdatapath (GMT, O[o].name, url, R_OK) == NULL) continue;	/* Don't have this file downloaded yet */
+				if (API->remote_cache) {	/* Only invalidate files from this server's cache. */
+					int len = snprintf (url, sizeof (url), "%s/%s", API->remote_cache, O[o].name);
+					if (len < 0 || (size_t)len >= sizeof (url) || access (url, R_OK)) continue;
+				}
+				else if (gmt_getdatapath (GMT, O[o].name, url, R_OK) == NULL) continue;
 				/* Here the file was found locally and the full path is in the url */
 				found = false;	/* Not found this file in the new list yet */
 				for (n = 0; !found && n < nN; n++) {	/* Loop over items in new file */
@@ -1343,11 +1345,11 @@ int gmt_set_remote_and_local_filenames (struct GMT_CTRL *GMT, const char * file,
 		gmt_refresh_server (GMT->parent);
 		if ((k_data = gmt_remote_dataset_id (API, file)) != GMT_NOTSET) {
 			/* Got a valid remote server data filename and we know the local path to those */
-			if (GMT->session.USERDIR == NULL) {
+			if (gmt_M_remote_dir (GMT) == NULL) {
 				GMT_Report (API, GMT_MSG_DEBUG, "No user directory yet to store %s!\n", file);
 				goto not_local;	/* Cannot have server data if no user directory created yet */
 			}
-			snprintf (local_path, PATH_MAX, "%s", GMT->session.USERDIR);
+			snprintf (local_path, PATH_MAX, "%s", gmt_M_remote_dir (GMT));
 			if (access (local_path, R_OK)) goto not_local;	/* Have not made a user directory yet, so cannot have the file yet either */
 			strcat (local_path, GMT->parent->remote_info[k_data].dir);	/* Append the subdir (/ or /server/earth/earth_relief/, etc) */
 			strcat (local_path, GMT->parent->remote_info[k_data].file);	/* Append filename */
@@ -1355,11 +1357,11 @@ int gmt_set_remote_and_local_filenames (struct GMT_CTRL *GMT, const char * file,
 		}
 		else if ((t_data = gmt_file_is_a_tile (API, file, GMT_LOCAL_DIR)) != GMT_NOTSET) {	/* Got a remote tile */
 			/* Got a valid remote server tile filename and we know the local path to those */
-			if (GMT->session.USERDIR == NULL) {
+			if (gmt_M_remote_dir (GMT) == NULL) {
 				GMT_Report (API, GMT_MSG_DEBUG, "No user directory yet to store %s!\n", file);
 				goto not_local;	/* Cannot have server data if no user directory created yet */
 			}
-			snprintf (local_path, PATH_MAX, "%s", GMT->session.USERDIR);
+			snprintf (local_path, PATH_MAX, "%s", gmt_M_remote_dir (GMT));
 			if (access (local_path, R_OK)) goto not_local;	/* Have not made a user directory yet, so cannot have the file yet either */
 			strcat (local_path, GMT->parent->remote_info[t_data].dir);	/* Append the subdir (/ or /server/earth/earth_relief/, etc) */
 			strcat (local_path, GMT->parent->remote_info[t_data].file);	/* Append the tiledir to get full path to dir for this type of tiles */
@@ -1385,12 +1387,12 @@ int gmt_set_remote_and_local_filenames (struct GMT_CTRL *GMT, const char * file,
 			}
 		}
 		else {	/* Must be cache file */
-			if (GMT->session.CACHEDIR == NULL) {	/* Create the needed path now */
-				sprintf (cache_dir, "%s/cache", GMT->session.USERDIR);
+			if (gmt_M_remote_cache (GMT) == NULL) {	/* Create the needed path now */
+				sprintf (cache_dir, "%s/cache", gmt_M_remote_dir (GMT));
 				GMT->session.CACHEDIR = gmt_strdup_noquote (cache_dir);
 			}
 			clean_file = gmt_get_filename (API, file, gmtlib_valid_filemodifiers (GMT));	/* Strip off any file modifier or netCDF directives */
-			snprintf (local_path, PATH_MAX, "%s/%s", GMT->session.CACHEDIR, &clean_file[1]);	/* This is where all cache files live */
+			snprintf (local_path, PATH_MAX, "%s/%s", gmt_M_remote_cache (GMT), &clean_file[1]);	/* This is where all cache files live */
 			if ((c = strchr (local_path, '=')) || (c = strchr (local_path, '?'))) {
 				was = c[0];	c[0] = '\0';
 			}
@@ -1422,20 +1424,20 @@ not_local:	/* Get here if we failed to find a remote file already on disk */
 		/* Set local path */
 		switch (mode) {
 			case GMT_CACHE_DIR:
-				if (GMT->session.CACHEDIR == NULL) {
+				if (gmt_M_remote_cache (GMT) == NULL) {
 					GMT_Report (API, GMT_MSG_ERROR, "Cache directory storage requested for %s but your cache directory is undefined\n", file);
 					return GMT_FILE_NOT_FOUND;
 				}
-				else if (access (GMT->session.CACHEDIR, R_OK) && gmt_mkdir (GMT->session.CACHEDIR))
+				else if (access (gmt_M_remote_cache (GMT), R_OK) && gmt_mkdir (gmt_M_remote_cache (GMT)))
 					GMT_Report (API, GMT_MSG_ERROR, "Cache directory storage requested for %s but your cache directory could not be created\n", file);
 				else
-					snprintf (local_path, PATH_MAX, "%s/%s", GMT->session.CACHEDIR, &file[1]);
+					snprintf (local_path, PATH_MAX, "%s/%s", gmt_M_remote_cache (GMT), &file[1]);
 				break;
 			case GMT_DATA_DIR:
-				if (GMT->session.USERDIR == NULL || access (GMT->session.USERDIR, R_OK))
+				if (gmt_M_remote_dir (GMT) == NULL || access (gmt_M_remote_dir (GMT), R_OK))
 					GMT_Report (API, GMT_MSG_ERROR, "User directory storage requested for %s but your user directory is undefined or does not exist\n", file);
 				else
-					snprintf (local_path, PATH_MAX, "%s/%s", GMT->session.USERDIR, &file[1]);
+					snprintf (local_path, PATH_MAX, "%s/%s", gmt_M_remote_dir (GMT), &file[1]);
 				break;
 			case GMT_LOCAL_DIR:
 				if (jp2_file)	/* Leave as JP2 file in the local directory */
@@ -1444,25 +1446,25 @@ not_local:	/* Get here if we failed to find a remote file already on disk */
 					snprintf (local_path, PATH_MAX, "%s", &file[1]);
 				break;
 			default:	/* Place remote data files locally per the internal rules */
-				if (GMT->session.USERDIR == NULL || access (GMT->session.USERDIR, R_OK))
+				if (gmt_M_remote_dir (GMT) == NULL || access (gmt_M_remote_dir (GMT), R_OK))
 					GMT_Report (API, GMT_MSG_ERROR, "User directory storage requested for %s but your user directory is undefined or does not exist\n", file);
 				else {	/* Have a user dir */
-					snprintf (local_path, PATH_MAX, "%s", GMT->session.USERDIR);
+					snprintf (local_path, PATH_MAX, "%s", gmt_M_remote_dir (GMT));
 					if (access (local_path, R_OK) && gmt_mkdir (local_path))	/* Have or just made a server subdirectory */
 						GMT_Report (API, GMT_MSG_ERROR, "Unable to create GMT data directory : %s\n", local_path);
 					if (is_tile) {	/* One of the tiles */
 						if (jp2_file) gmt_M_str_free (jp2_file);
 						jp2_file = gmt_strrep (&file[1], GMT_TILE_EXTENSION_LOCAL, GMT_TILE_EXTENSION_REMOTE);
-						snprintf (local_path, PATH_MAX, "%s%s%s", GMT->session.USERDIR, GMT->parent->remote_info[t_data].dir, GMT->parent->remote_info[t_data].file);
+						snprintf (local_path, PATH_MAX, "%s%s%s", gmt_M_remote_dir (GMT), GMT->parent->remote_info[t_data].dir, GMT->parent->remote_info[t_data].file);
 
 						if (access (local_path, R_OK) && gmt_mkdir (local_path))	/* Have or just made a server/tile subdirectory */
 							GMT_Report (API, GMT_MSG_ERROR, "Unable to create GMT data directory : %s\n", local_path);
 						strcat (local_path, jp2_file);
 					}
 					else if (!strcmp (API->remote_info[k_data].dir, "/"))	/* One of the symbolic links in server */
-						snprintf (local_path, PATH_MAX, "%s/%s", GMT->session.USERDIR, API->remote_info[k_data].file);
+						snprintf (local_path, PATH_MAX, "%s/%s", gmt_M_remote_dir (GMT), API->remote_info[k_data].file);
 					else {
-						snprintf (local_path, PATH_MAX, "%s%s", GMT->session.USERDIR, API->remote_info[k_data].dir);
+						snprintf (local_path, PATH_MAX, "%s%s", gmt_M_remote_dir (GMT), API->remote_info[k_data].dir);
 						if (access (local_path, R_OK) && gmt_mkdir (local_path))	/* Have or just made a subdirectory under server */
 							GMT_Report (API, GMT_MSG_ERROR, "Unable to create GMT data directory : %s\n", local_path);
 						strcat (local_path, API->remote_info[k_data].file);

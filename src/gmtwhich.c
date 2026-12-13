@@ -159,7 +159,7 @@ GMT_LOCAL int gmtwhich_list_tiles (struct GMTAPI_CTRL *API, char *list, unsigned
 	if ((t_data = gmt_get_tile_id (API, list)) == GMT_NOTSET) return GMT_RUNTIME_ERROR;
 	if ((n = gmt_read_list (API->GMT, list, &file)) == 0) return GMT_RUNTIME_ERROR;
 	if (mode == 0)	/* Not looking in local directory */
-		snprintf (dir, PATH_MAX, "%s%s%s", API->GMT->session.USERDIR, API->remote_info[t_data].dir, API->remote_info[t_data].file);
+		snprintf (dir, PATH_MAX, "%s%s%s", gmt_M_remote_dir (API->GMT), API->remote_info[t_data].dir, API->remote_info[t_data].file);
 
 	for (k = 0; k < n; k++) {
 		snprintf (path, PATH_MAX, "%s%s", dir, &file[k][1]);
@@ -246,6 +246,7 @@ EXTERN_MSC int GMT_gmtwhich (void *V_API, int mode, void *args) {
 	for (opt = options; opt; opt = opt->next) {
 		if (opt->option != '<') continue;	/* Skip anything but filenames */
 		if (!opt->arg[0]) continue;		/* Skip empty arguments */
+		first = 0;
 
 		list = gmt_file_is_tiled_list (API, opt->arg, NULL, NULL, NULL);
 
@@ -269,7 +270,7 @@ EXTERN_MSC int GMT_gmtwhich (void *V_API, int mode, void *args) {
 			if ((error = gmtwhich_list_tiles (API, opt->arg, Ctrl->G.mode, Ctrl->C.active, Out)))
 				Return (error);
 		}
-		else if (gmt_getdatapath (GMT, &file[first], path, fmode)) {	/* Found the file */
+		else if (gmt_get_input_path (GMT, &file[first], path, fmode, first != 0)) {
 			char *L = NULL;
 			if (Ctrl->D.active) {
 				p = strstr (path, &file[first]);	/* Start of filename */
@@ -304,5 +305,6 @@ EXTERN_MSC int GMT_gmtwhich (void *V_API, int mode, void *args) {
 	}
 
 	/* -C's purpose is to report Y/N as text without erroring, so it always keeps exiting 0 */
-	Return ((missing && !Ctrl->C.active) ? GMT_FILE_NOT_FOUND : GMT_NOERROR);
+	error = (missing && !Ctrl->C.active) ? GMT_FILE_NOT_FOUND : GMT_NOERROR;
+	Return (error);
 }

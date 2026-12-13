@@ -40,21 +40,13 @@
 #endif
 
 static void gmtmain_dataserver (struct GMTAPI_CTRL *API, int argc, char *argv[]) {
-	/* Problem is that GMT_DATA_SERVER can be set via environmental variable or
-	 * via --GMT_DATA_SERVER=server, which is processed after the session has bee
-	 * created.  This function checks if --GMT_DATA_SERVER=server was set and updates
-	 * the internal GMT->session.DATASERVER and wipes GMT->session.CACHEDIR (which will
-	 * be set later if NULL) */
+	/* Apply the server override before the first remote file lookup. */
 	int k;
-	char *server = NULL;
-	for (k = 1; k < argc && server == NULL; k++) {
-		if (strstr (argv[k], "--GMT_DATA_SERVER="))
-			server = strchr (argv[k], '=');
-	}
-	if (server) {	/* Fund --GMT_DATA_SERVER, now must recreate DATASERVER and wipe CACHEDIR */
-		gmt_M_str_free (API->GMT->session.DATASERVER);
-		API->GMT->session.DATASERVER = strdup (&server[1]);
-		gmt_M_str_free (API->GMT->session.CACHEDIR);
+	for (k = 1; k < argc; k++) {
+		if (!strncmp (argv[k], "--GMT_DATA_SERVER=", 18U)) {
+			GMT_Set_Default (API, "GMT_DATA_SERVER", &argv[k][18]);
+			break;
+		}
 	}
 }
 

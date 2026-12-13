@@ -167,7 +167,7 @@ struct GMTAPI_CTRL {
 	bool use_gridline_registration;	/* true if default remote grid registration should be gridline, not pixel */
 	bool use_gridline_registration_warn;	/* true if we should warn about the above */
 	bool ignore_BC;       	   /* temporarily set true for, say, weight grids in grdfilter which do not need a BC wrap-around check */
-	bool paths_initialized;		/* True when we set default USERDIR and CACHEDIR */
+	bool paths_initialized;		/* True after selecting the remote data and cache directories */
 	size_t n_objects_alloc;			/* Allocation counter for data objects */
 	int error;				/* Error code from latest API call [GMT_OK] */
 	int last_error;				/* Error code from previous API call [GMT_OK] */
@@ -231,12 +231,16 @@ struct GMTAPI_CTRL {
 	int n_remote_info;	/* How many remote server files we know of */
 	int remote_id;	/* Currently used remote ID or -1 */
 	struct GMT_DATA_INFO *remote_info;
+	char *remote_dir, *remote_cache;	/* Separate data and cache directories for non-production servers */
 	bool server_announced;	/* Set to true after we have announced which GMT data server we are using */
 	struct GMT_COMMON *common_snapshot;	/* Holds the latest GMT common option settings after a module completes. */
 	bool inset_shrink;	/* True if gmt inset gets a -R -J that forces us to shrink the scale to fit the inset size */
 	double inset_shrink_scale;	/* The amount of shrinking.  Reset to false and 1 in gmt inset end */
 	struct API_META meta;	/* For controlling meta data */
 };
+
+#define gmt_M_remote_dir(GMT) ((GMT)->parent->remote_dir ? (GMT)->parent->remote_dir : (GMT)->session.USERDIR)
+#define gmt_M_remote_cache(GMT) ((GMT)->parent->remote_cache ? (GMT)->parent->remote_cache : (GMT)->session.CACHEDIR)
 
 /* Macro to test if filename is a special name indicating memory location */
 

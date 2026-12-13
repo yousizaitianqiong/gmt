@@ -924,7 +924,7 @@ GMT_LOCAL int gmtapi_modern_oneliner (struct GMTAPI_CTRL *API, struct GMT_OPTION
 	return modern;
 }
 
-GMT_LOCAL int gmtapi_check_for_modern_oneliner (struct GMTAPI_CTRL *API, const char *module, int mode, void *args) {
+GMT_LOCAL int gmtapi_check_module_options (struct GMTAPI_CTRL *API, const char *module, int mode, void *args, char **saved_server) {
 	/* Determine if user is attempting a modern mode one-liner plot, and if so, set run mode to GMT_MODERN.
 	 * This is needed since there is not gmt begin | end sequence in this case.
 	 * Also, if a user wants to get the usage message for a modern mode module then it is also a type
@@ -984,9 +984,21 @@ GMT_LOCAL int gmtapi_check_for_modern_oneliner (struct GMTAPI_CTRL *API, const c
 		API->GMT->current.setting.use_modern_name = true;
 
 free_and_return:
-
+	/* Remote arguments are resolved before common options are parsed. Honor the
+	 * override for an API module call and restore the session setting afterwards. */
+	if (!error && !API->internal && API->GMT->hidden.func_level == GMT_CONTROLLER && API->GMT->session.DATASERVER) {
+		for (opt = head; opt; opt = opt->next) {
+			if (opt->option != GMT_OPT_PARAMETER || strncmp (opt->arg, "GMT_DATA_SERVER=", 16U) || !opt->arg[16]) continue;
+			if (!strcmp (API->GMT->session.DATASERVER, &opt->arg[16])) break;
+			if ((*saved_server = strdup (API->GMT->session.DATASERVER)) == NULL)
+				error = GMT_MEMORY_ERROR;
+			else
+				gmtlib_setparameter (API->GMT, "GMT_DATA_SERVER", &opt->arg[16], false);
+			break;
+		}
+	}
 	if (GMT_Destroy_Options (API, &head))	/* Done with these here */
-		GMT_Report (API, GMT_MSG_WARNING, "Unable to free options in gmtapi_check_for_modern_oneliner?\n");
+		GMT_Report (API, GMT_MSG_WARNING, "Unable to free options in gmtapi_check_module_options?\n");
 	return error;
 }
 
@@ -8762,6 +8774,13 @@ int GMT_Register_IO (void *V_API, unsigned int family, unsigned int method, unsi
 			if (direction == GMT_IN) {	/* For input we can check if the file exists and can be read. */
 				char *p = NULL;
 				bool not_url = true, is_plus_sign = false;
+				if (gmt_M_file_is_remote (file) && gmtapi_valid_input_family (family)) {
+					gmt_refresh_server (API);
+					if (API->remote_dir && GMT_Get_FilePath (API, family, GMT_IN, GMT_FILE_REMOTE, &file)) {
+						gmt_M_str_free (file);
+						return_value (API, GMT_FILE_NOT_FOUND, GMT_NOTSET);
+					}
+				}
 				if (grid_or_image_or_cube (family) && !gmtlib_remote_file_is_tiled (API, file, NULL) && (p = strchr (file, '='))) *p = '\0';	/* Chop off any =<stuff> for grids and images so access can work */
 				else if (family == GMT_IS_IMAGE && (p = strchr (file, '+'))) {
 					char *c = strchr (file, '.');	/* The period before an extension */
@@ -9626,7 +9645,7 @@ void * GMT_Read_Data (void *V_API, unsigned int family, unsigned int method, uns
 				}
 				if (cpt_master)	/* Master: Append extension and supply path */
 					gmt_getsharepath (API->GMT, "cpt", cpt_master, GMT_CPT_EXTENSION, CPT_file, R_OK);
-				else if (!gmt_getdatapath (API->GMT, file, CPT_file, R_OK)) {	/* Use name.cpt as is but look for it */
+				else if (!gmt_get_input_path (API->GMT, file, CPT_file, R_OK, first != 0)) {
 					GMT_Report (API, GMT_MSG_ERROR, "GMT_Read_Data: File not found: %s\n", file);
 					gmt_M_str_free (input);
 					return_null (API, GMT_FILE_NOT_FOUND);	/* Failed to find the file anywhere */
@@ -9644,16 +9663,20 @@ void * GMT_Read_Data (void *V_API, unsigned int family, unsigned int method, uns
 		else {	/* Not a CPT file but could be remote */
 			int k_data;
 			char file[PATH_MAX] = {""};
-			if (API->remote_info == NULL && !API->GMT->current.io.internet_error && input[0] == '@' && !gmt_M_file_is_memory (input)) {
+			if (API->remote_info == NULL && gmt_M_file_is_remote (input)) {
 				/* Maybe using the API without a module call first so server has not been refreshed yet */
 				gmt_refresh_server (API);
 			}
 			if (gmt_set_unspecified_remote_registration (API, &input))   /* If argument is a remote file name then this handles any missing registration _p|_g */
 				GMT_Report (API, GMT_MSG_DEBUG, "Revised remote file name to %s\n", input);
-			first = gmt_download_file_if_not_found (API->GMT, input, 0);	/* Deal with downloadable GMT data sets first */
-			strncpy (file, &input[first], PATH_MAX-1);
-			if ((k_data = gmt_remote_no_extension (API, input)) != GMT_NOTSET)	/* A remote @earth_relief_xxm|s grid without extension */
-				strcat (file, API->remote_info[k_data].ext);	/* Must supply the .extension */
+			if (method == GMT_IS_FILE && API->remote_dir && gmt_M_file_is_remote (input))
+				strncpy (file, input, PATH_MAX-1);	/* Keep the marker until registration resolves the server path. */
+			else {
+				first = gmt_download_file_if_not_found (API->GMT, input, 0);
+				strncpy (file, &input[first], PATH_MAX-1);
+				if ((k_data = gmt_remote_no_extension (API, input)) != GMT_NOTSET)
+					strcat (file, API->remote_info[k_data].ext);
+			}
 			if ((in_ID = GMT_Register_IO (API, family|module_input, method, geometry, GMT_IN, wesn, file)) == GMT_NOTSET) {
 				gmt_M_str_free (input);
 				return_null (API, API->error);
@@ -12872,8 +12895,9 @@ int GMT_Call_Module (void *V_API, const char *module, int mode, void *args) {
 	else if (mode == GMT_MODULE_EXIST)	/* Just wanted to know it is a valid module */
 		return (GMT_NOERROR);
 	else {	/* Call the function and pass back its return value */
+		char *saved_server = NULL;
 		gmt_manage_workflow (API, GMT_USE_WORKFLOW, NULL);		/* First detect and set modern mode if modern mode session dir is found */
-		if ((status = gmtapi_check_for_modern_oneliner (API, module, mode, args))) return status;	/* If a modern mode one-liner we must switch run--mode here, or fail if an error */
+		if ((status = gmtapi_check_module_options (API, module, mode, args, &saved_server))) return status;
 		if (API->external && gmt_M_is_verbose (API->GMT, GMT_MSG_DEBUG)) {
 			/* For externals only, print the equivalent command-line string under -Vd */
 			char *text;
@@ -12884,6 +12908,10 @@ int GMT_Call_Module (void *V_API, const char *module, int mode, void *args) {
 			if (mode == GMT_MODULE_OPT) GMT_Destroy_Cmd (API, &text);
 		}
 		status = (*p_func) (V_API, mode, args);				/* Call the module in peace */
+		if (saved_server) {
+			gmtlib_setparameter (API->GMT, "GMT_DATA_SERVER", saved_server, false);
+			gmt_M_str_free (saved_server);
+		}
 	}
 	return (status);
 }
@@ -16047,8 +16075,10 @@ int GMT_Get_FilePath (void *V_API, unsigned int family, unsigned int direction, 
 		return GMT_NOERROR;
 	}
 
-	if ((mode & GMT_FILE_CHECK) == 0 && gmt_set_unspecified_remote_registration (API, file_ptr))	/* Complete remote filenames without registration information */
-		GMT_Report (API, GMT_MSG_DEBUG, "Revised remote file name to %s\n", file_ptr);
+	if ((mode & GMT_FILE_CHECK) == 0 && gmt_set_unspecified_remote_registration (API, file_ptr)) {
+		file = *file_ptr;	/* Adding a registration replaces the allocated name. */
+		GMT_Report (API, GMT_MSG_DEBUG, "Revised remote file name to %s\n", file);
+	}
 
 	gmt_filename_get (file);	/* Replace any ASCII 29 with spaces (if filename had spaces they may now be ASCII 29) */
 

@@ -9428,9 +9428,9 @@ int gmt_parse_R_option (struct GMT_CTRL *GMT, char *arg) {
 		GMT_Report (GMT->parent, GMT_MSG_DEBUG, "Got regular w/e/s/n for region (%s)\n", item);
 		strncpy (string, item, GMT_BUFSIZ-1);
 	}
-	else if (!gmt_access (GMT, &item[first], R_OK)) {	/* Gave a readable file, presumably a grid */
+	else if (first || !gmt_access (GMT, item, R_OK)) {	/* Gave a readable file, presumably a grid */
 		struct GMT_GRID *G = NULL;
-		if ((G = GMT_Read_Data (GMT->parent, GMT_IS_GRID, GMT_IS_FILE, GMT_IS_SURFACE, GMT_CONTAINER_ONLY, NULL, &item[first], NULL)) == NULL) {	/* Read header */
+		if ((G = GMT_Read_Data (GMT->parent, GMT_IS_GRID, GMT_IS_FILE, GMT_IS_SURFACE, GMT_CONTAINER_ONLY, NULL, item, NULL)) == NULL) {	/* Read header */
 			return (GMT->parent->error);
 		}
 		if (gmt_M_y_is_lat (GMT, GMT_IN)) {	/* Handle round-off in actual_range for latitudes */
@@ -12273,6 +12273,16 @@ unsigned int gmtlib_setparameter (struct GMT_CTRL *GMT, const char *keyword, cha
 				if (GMT->session.DATASERVER) {
 					if ((strcmp (GMT->session.DATASERVER, value) == 0))
 						break; /* stop here if string in place is equal */
+					if (GMT->hidden.func_level == GMT_CONTROLLER) {	/* A new server needs its own catalog and paths. */
+						struct GMTAPI_CTRL *API = GMT->parent;
+						gmt_M_str_free (API->remote_dir);
+						gmt_M_str_free (API->remote_cache);
+						gmt_M_free (GMT, API->remote_info);
+						API->n_remote_info = 0;
+						API->remote_id = GMT_NOTSET;
+						API->server_announced = API->paths_initialized = false;
+						GMT->current.io.refreshed[0] = GMT->current.io.refreshed[1] = false;
+					}
 					gmt_M_str_free (GMT->session.DATASERVER);
 				}
 				/* Set session DATASERVER dir */
@@ -14405,6 +14415,8 @@ void gmt_end (struct GMT_CTRL *GMT) {
 	/* Terminate PSL machinery (if used) */
 	PSL_endsession (GMT->PSL);
 	/* Free remote file information structure */
+	gmt_M_str_free (GMT->parent->remote_dir);
+	gmt_M_str_free (GMT->parent->remote_cache);
 	gmt_M_free (GMT, GMT->parent->remote_info);
 	/* Free snapshot of GMT common option structure */
 	gmt_M_free (GMT, GMT->parent->common_snapshot);	/* Free snapshot */

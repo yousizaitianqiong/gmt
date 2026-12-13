@@ -469,7 +469,7 @@ EXTERN_MSC int GMT_img2grd (void *V_API, int mode, void *args) {
 
 	first = gmt_download_file_if_not_found (GMT, Ctrl->In.file, 0);	/* Deal with downloadable GMT data sets first */
 
-	if (!gmt_getdatapath (GMT, &Ctrl->In.file[first], infile, R_OK)) {
+	if (!gmt_get_input_path (GMT, &Ctrl->In.file[first], infile, R_OK, first != 0)) {
 		GMT_Report (API, GMT_MSG_ERROR, "img file %s not found\n", &Ctrl->In.file[first]);
 		Return (GMT_GRDIO_FILE_NOT_FOUND);
 	}
