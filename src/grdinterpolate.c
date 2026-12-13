@@ -107,6 +107,7 @@ static void Free_Ctrl (struct GMT_CTRL *GMT, struct GRDINTERPOLATE_CTRL *C) {	/*
 	if (!C) return;
 	grdinterpolate_free_files (GMT, &(C->In.file), C->In.n_files);
 	gmt_M_str_free (C->D.information);
+	gmt_M_str_free (C->E.lines);
 	gmt_M_str_free (C->G.file);
 	gmt_M_str_free (C->S.file);
 	gmt_M_str_free (C->S.header);
@@ -284,7 +285,7 @@ static int parse (struct GMT_CTRL *GMT, struct GRDINTERPOLATE_CTRL *Ctrl, struct
 GMT_LOCAL bool grdinterpolate_equidistant_levels (struct GMT_CTRL *GMT, double *z, unsigned int nz) {
 	/* Return true if spacing between layers is constant */
 	unsigned int k;
-	double dz_first, dz_next, noise;
+	double dz_first, dz_next, tol;
 
 	if (gmt_M_is_verbose (GMT, GMT_MSG_INFORMATION)) {	/* Report z-levels */
 		for (k = 0; k < nz; k++)
@@ -293,11 +294,13 @@ GMT_LOCAL bool grdinterpolate_equidistant_levels (struct GMT_CTRL *GMT, double *
 	if (nz < 3) return true;	/* Special case of just one increment between two layers is by definition equidistant */
 	dz_first = z[1] - z[0];	/* Get first increment, then use it as truth and compare to the other increments */
 	if (dz_first == 0.0) return false;	/* Safety valve, plus cannot be equidistant if increment is zero */
+	/* Allow round-off, but keep the accumulated error below half a layer
+	 * when GMT_Create_Data infers the layer count from the first step. */
+	tol = MIN (GMT_CONV12_LIMIT, 0.5 * fabs (dz_first) / (nz - 1));
 	for (k = 2; k < nz; k++) {	/* We start at layer 3 and get dz back from 2, etc */
 		dz_next = z[k] - z[k-1];	/* Next level increment */
 		if (dz_next == 0.0) return false;	/* Safety valve, plus cannot be equidistant if increment is zero */
-		noise = fabs (remainder (dz_next, dz_first));	/* Get a positive remainder or zero */
-		if (noise > GMT_CONV12_LIMIT) return false;	/* Sorry buddy, you are off */
+		if (fabs (dz_next - dz_first) > tol) return false;
 	}
 	return true;
 }
@@ -317,7 +320,7 @@ GMT_LOCAL void grdinterpolate_copy_frame(struct GMT_GRID_HEADER *to, struct GMT_
 
 EXTERN_MSC int GMT_grdinterpolate (void *V_API, int mode, void *args) {
 	char file[PATH_MAX] = {""}, cube_layer[GMT_LEN64] = {""}, *nc_z_named = NULL;
-	bool equi_levels, convert_to_cube = false, z_is_abstime = false, got_cube = false;
+	bool equi_levels, own_levels, convert_to_cube = false, z_is_abstime = false, got_cube = false;
 	int error = 0;
 	unsigned int int_mode, row, col, level_type, dtype = 0;
 	uint64_t n_layers = 0, k, node, start_k, stop_k, n_layers_used, *this_dim = NULL, dims[3] = {0, 0, 0};
@@ -439,6 +442,8 @@ EXTERN_MSC int GMT_grdinterpolate (void *V_API, int mode, void *args) {
 		n_layers_used = 2;
 	}
 
+	/* For profiles, only a memory cube or an explicit -Z array owns the levels elsewhere. */
+	own_levels = (C[GMT_IN] == NULL && level != Ctrl->Z.T.array);
 	if (Ctrl->E.active) {	/* Create or read profile */
 		if (!gmt_access (GMT, Ctrl->E.lines, F_OK)) {	/* Gave a file with a pre-computed crossection */
 			struct GMT_DATASEGMENT *Si = NULL;
@@ -462,7 +467,8 @@ EXTERN_MSC int GMT_grdinterpolate (void *V_API, int mode, void *args) {
 			}
 			if (!grdinterpolate_equidistant_levels (GMT, Si->data[GMT_Z], Si->n_rows)) {
 				GMT_Report (API, GMT_MSG_ERROR, "File %s does not contain equidistant coordinates\n", Ctrl->E.lines);
-				Return (API->error);
+				if (own_levels) gmt_M_free (GMT, level);
+				Return (GMT_RUNTIME_ERROR);
 			}
 		}
 		else {	/* Create profile */
@@ -479,6 +485,7 @@ EXTERN_MSC int GMT_grdinterpolate (void *V_API, int mode, void *args) {
 			char prof_args[GMT_LEN128] = {""};
 			if (!(equi_levels || Ctrl->T.active)) {
 				GMT_Report (API, GMT_MSG_ERROR, "Option -E requires either equidistant levels or resampling via -T\n");
+				if (own_levels) gmt_M_free (GMT, level);
 				Return (GMT_RUNTIME_ERROR);
 			}
 			if (gmt_get_dist_units (GMT, Ctrl->E.lines, &Ctrl->E.unit, &Ctrl->E.mode)) {	/* Bad mixing of units in -E specification */
@@ -735,7 +742,7 @@ EXTERN_MSC int GMT_grdinterpolate (void *V_API, int mode, void *args) {
 				Return (API->error);
 			}
 		}
-		if (!Ctrl->Z.active)
+		if (own_levels)
 			gmt_M_free (GMT, level);
 		Return (GMT_NOERROR);
 	}
